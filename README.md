@@ -3,8 +3,8 @@
 **Find out what your AI agent can actually reach, before a prompt injection does.**
 
 [![CI](https://github.com/Koppeks/what-can-it-reach-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Koppeks/what-can-it-reach-mcp/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/what-can-it-reach-mcp)](https://pypi.org/project/what-can-it-reach-mcp/)
-[![Python](https://img.shields.io/pypi/pyversions/what-can-it-reach-mcp)](https://pypi.org/project/what-can-it-reach-mcp/)
+[![PyPI](https://img.shields.io/pypi/v/what-can-it-reach-mcp?logo=pypi&logoColor=white)](https://pypi.org/project/what-can-it-reach-mcp/)
+[![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2FKoppeks%2Fwhat-can-it-reach-mcp%2Fmain%2Fpyproject.toml&logo=python&logoColor=white)](https://pypi.org/project/what-can-it-reach-mcp/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/Koppeks/what-can-it-reach-mcp/blob/main/LICENSE)
 
 <!-- mcp-name: io.github.Koppeks/what-can-it-reach-mcp -->
@@ -24,8 +24,11 @@ SSH keys. This MCP server measures that access and tells you what an attacker co
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/). It is built for Linux (see the [limitations](#known-limitations) on macOS). To try it
-once, without adding anything to your agent:
+It is published on [PyPI](https://pypi.org/project/what-can-it-reach-mcp/) and in the
+[MCP Registry](https://registry.modelcontextprotocol.io/?q=what-can-it-reach-mcp). You need [uv](https://docs.astral.sh/uv/) and
+Linux (see the [limitations](#known-limitations) on macOS).
+
+To try it once, without adding anything to your agent:
 
 ```bash
 uvx what-can-it-reach-mcp@1.0.0 scan
