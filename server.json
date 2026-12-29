@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Koppeks/what-can-it-reach-mcp",
+  "title": "What Can It Reach",
+  "description": "Audits what your AI agent can actually reach: tokens, CLI sessions, git, files, MCPs.",
+  "repository": { "url": "https://github.com/Koppeks/what-can-it-reach-mcp", "source": "github" },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "what-can-it-reach-mcp",
+      "version": "1.0.0",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

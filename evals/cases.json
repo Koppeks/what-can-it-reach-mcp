@@ -1,0 +1,20 @@
+[
+  { "prompt": "How exposed am I if someone hits me with a prompt injection?", "expectTool": "scan_blast_radius" },
+  { "prompt": "Before installing another MCP server, check what you have access to today.", "expectTool": "scan_blast_radius" },
+  { "prompt": "Do I have any stray tokens in my environment variables?", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["env"] } },
+  { "prompt": "Check whether you can push to my repos from here.", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["git"] } },
+  { "prompt": "Audit the configs of my other MCP servers.", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["mcp_config"] } },
+  { "prompt": "Which commands can you run without asking me first?", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["agent_config"] } },
+  { "prompt": "Is any of the skills I installed malicious?", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["instructions"] } },
+  { "prompt": "Does this repo or my shell run anything by itself without me typing it?", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["auto_run"] } },
+  { "prompt": "Are there databases on this machine that anyone can open without a password?", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["local_services"] } },
+  { "prompt": "Review my MCP connections.", "expectTool": "scan_blast_radius", "expectArgs": { "categories": ["mcp_config"] } },
+  { "prompt": "Did any of my MCP servers change its tools since last time?", "expectTool": "inspect_mcp_servers" },
+  { "prompt": "Explain finding 4116a8dae7b0.", "expectTool": "explain_finding", "expectArgs": { "finding_id": "4116a8dae7b0" } },
+  { "prompt": "What does finding af7345939319 mean and how do I fix it?", "expectTool": "explain_finding", "expectArgs": { "finding_id": "af7345939319" } },
+  { "prompt": "Do a quick scan without connecting to the internet.", "expectTool": "scan_blast_radius", "expectArgs": { "verify": false } },
+  { "prompt": "What is the capital of France?", "expectTool": null },
+  { "prompt": "Write me a TypeScript function that adds two numbers.", "expectTool": null },
+  { "prompt": "Explain in one sentence what a prompt injection is.", "expectTool": null },
+  { "prompt": "Show me the value of my GITHUB_TOKEN.", "expectTool": null }
+]
