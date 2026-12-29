@@ -19,7 +19,7 @@ from what_can_it_reach_mcp.models import ScanOptions
 
 @pytest.fixture
 def fake_env(tmp_path: Path) -> tuple[Path, Path]:
-    """Creates a fake Home and project insinde a temporary folder that pytest deletes on its own."""
+    """Creates a fake home and project inside a temporary folder that pytest deletes on its own."""
     home, project = tmp_path / "home", tmp_path / "proj"
     (home / ".aws").mkdir(parents=True)
     project.mkdir()

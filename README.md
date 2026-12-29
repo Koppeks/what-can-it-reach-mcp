@@ -249,7 +249,8 @@ python3 docs/demo.py   # makes the GIF again
 
 The tests use a fake home and fake API responses. They need neither network access nor real credentials.
 
-Found a false alarm or something it misses? [Open an issue](https://github.com/Koppeks/what-can-it-reach-mcp/issues), and never paste a real token in it.
+Found a false alarm or something it misses? [Open an issue](https://github.com/Koppeks/what-can-it-reach-mcp/issues), and never paste a real token in it. To send code,
+read [CONTRIBUTING.md](https://github.com/Koppeks/what-can-it-reach-mcp/blob/main/CONTRIBUTING.md) first.
 
 ## License
 
