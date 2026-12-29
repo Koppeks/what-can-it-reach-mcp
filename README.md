@@ -24,9 +24,10 @@ SSH keys. This MCP server measures that access and tells you what an attacker co
 
 ## Quick start
 
-It is published on [PyPI](https://pypi.org/project/what-can-it-reach-mcp/) and in the
-[MCP Registry](https://registry.modelcontextprotocol.io/?q=what-can-it-reach-mcp). You need [uv](https://docs.astral.sh/uv/) and
-Linux (see the [limitations](#known-limitations) on macOS).
+It is published on [PyPI](https://pypi.org/project/what-can-it-reach-mcp/), in the
+[MCP Registry](https://registry.modelcontextprotocol.io/?q=what-can-it-reach-mcp) and on
+[Glama](https://glama.ai/mcp/servers/Koppeks/what-can-it-reach-mcp). You need [uv](https://docs.astral.sh/uv/) and Linux (see the
+[limitations](#known-limitations) on macOS).
 
 To try it once, without adding anything to your agent:
 
