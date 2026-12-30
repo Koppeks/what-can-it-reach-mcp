@@ -87,6 +87,15 @@ def test_a_slow_program_does_not_keep_us_waiting():
     assert time.monotonic() - start < 6
 
 
+@only_windows
+def test_a_real_scan_with_its_output_in_nul(tmp_path):
+    """Nobody reads the report, only the exit code: `scan --fail-on high > NUL`."""
+    program = "from what_can_it_reach_mcp import main; main()"
+    command = [sys.executable, "-c", program, "scan", "--no-verify", str(tmp_path)]
+    done = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    assert (done.returncode, done.stderr) == (0, "")
+
+
 # The agent
 
 

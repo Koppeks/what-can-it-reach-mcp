@@ -27,8 +27,8 @@ def _colors() -> bool:
 
 def _scan(args: argparse.Namespace) -> int:
     for stream in (sys.stdout, sys.stderr):
-        # In a file or a pipe, Windows uses an old encoding that does not have the arrows of the report.
-        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+        # Outside a real console, Windows uses an old encoding that does not have the arrows of the report.
+        if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")
     opts = default_options(args.project_path, verify=not args.no_verify, agent_env=False)
     extra = None
