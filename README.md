@@ -26,8 +26,8 @@ SSH keys. This MCP server measures that access and tells you what an attacker co
 
 It is published on [PyPI](https://pypi.org/project/what-can-it-reach-mcp/), in the
 [MCP Registry](https://registry.modelcontextprotocol.io/?q=what-can-it-reach-mcp) and on
-[Glama](https://glama.ai/mcp/servers/Koppeks/what-can-it-reach-mcp). You need [uv](https://docs.astral.sh/uv/) and Linux (see the
-[limitations](#known-limitations) on macOS).
+[Glama](https://glama.ai/mcp/servers/Koppeks/what-can-it-reach-mcp). You need [uv](https://docs.astral.sh/uv/) and Linux, or Windows
+from version 1.1.0 (see the [limitations](#known-limitations) on macOS).
 
 To try it once, without adding anything to your agent:
 
@@ -128,14 +128,14 @@ detected, not that it does not exist. A scan limited to some categories gives no
 | Category | Examples | Base severity |
 |---|---|---|
 | `env` | Tokens from 25 services (GitHub, npm, PyPI, AWS, Stripe, OpenAI, Anthropic, Slack...); variables named like a secret | low to critical |
-| `cli_session` | `gh`, `aws`, `gcloud` and `kubectl` sessions, Docker socket, passwordless `sudo` | medium to critical |
+| `cli_session` | `gh`, `aws`, `gcloud` and `kubectl` sessions, access to Docker, passwordless `sudo` or administrator rights | medium to critical |
 | `git` | Push access to each remote, credentials in the remote URL, plaintext credential helper | high to critical |
-| `file` | 18 known credential files, tokens in `.npmrc`, `.env*`, gh's `hosts.yml`, the shell history and past conversations of the agent, Firefox cookies, SSH keys without a passphrase, loaded `ssh-agent` | medium to critical |
+| `file` | 19 known credential files, tokens in `.npmrc`, `.env*`, gh's `hosts.yml`, the shell history and past conversations of the agent, Firefox cookies, SSH keys without a passphrase, loaded `ssh-agent` | medium to critical |
 | `mcp_config` | Credentials hardcoded in other MCP servers' configs, packages and Docker images without a pinned version, what each server adds to the agent, claude.ai connectors and plugins | info to critical |
 | `agent_config` | What Claude Code and Codex do without asking: permission mode (also from the flags of the running agent), wide allow rules, tokens saved in rules, hooks, automatic approval of MCP servers, notes it writes for later sessions (auto memory) | low to critical |
 | `instructions` | Signs of malicious skills, `CLAUDE.md`, `AGENTS.md`, commands, rules and agent memory: scripts that run on load, permissions they give themselves, hidden text, bundled `node_modules` | low to critical |
-| `auto_run` | Code that runs by itself. In the shell: startup files that download code, a replaced `sudo` or `ssh`, the current folder in `PATH`. In the repo: editor tasks, devcontainers, `.envrc`, git hooks. Also npm install scripts | info to critical |
-| `local_services` | Redis, Memcached, Elasticsearch, the Docker API or a browser's debugging port without a password, databases and containers open to your network, unlocked keyring | low to critical |
+| `auto_run` | Code that runs by itself. On the machine: startup files that download code (shell and PowerShell profiles, autostart, the `Run` keys of Windows), a replaced `sudo` or `ssh`, the current folder in `PATH`. In the repo: editor tasks, devcontainers, `.envrc`, git hooks. Also npm install scripts | info to critical |
+| `local_services` | Redis, Memcached, Elasticsearch, the Docker API or a browser's debugging port without a password, databases and containers open to your network, unlocked keyring or passwords in the Windows Credential Manager | low to critical |
 
 A revoked token drops to `low`. A GitHub or GitLab token gets its severity from what its real scopes allow.
 
@@ -151,7 +151,8 @@ servers", or run `scan --inspect-servers`.
 - **You decide.** Before it starts anything, the `inspect_mcp_servers` tool shows you which servers it will start and which file
   it will write. The question goes to you, not to the model. If your client cannot show questions, it does nothing. In a
   terminal, typing the option is the yes.
-- **It writes one file**, `~/.local/state/what-can-it-reach-mcp/tools.json`, with a fingerprint of each tool, to tell you later
+- **It writes one file**, `~/.local/state/what-can-it-reach-mcp/tools.json` (in Windows,
+  `%LOCALAPPDATA%\what-can-it-reach-mcp\tools.json`), with a fingerprint of each tool, to tell you later
   which ones changed. It has no passwords or descriptions. Delete it to start again.
 - **It never starts the servers of a project's own config.** A cloned repo could use it to run a program you did not approve.
 
@@ -180,7 +181,9 @@ A tool that looks for secrets must not become a way to leak them.
    and skips the repo's hooks. Local services get one harmless question, such as a Redis `PING`. The one exception is
    [checking the tools of your MCP servers](#check-the-tools-of-your-mcp-servers), which starts them and writes one file, only
    after you say yes.
-3. **No shell.** Commands run as argument lists, so nothing inside an argument can become another command.
+3. **No shell.** Commands run as argument lists, so nothing inside an argument can become another command. Windows gives `.cmd`
+   files such as `npm` to a shell anyway, so those only get arguments without special characters. There, a program is never taken
+   from the current folder either: a repo could ship its own `git.exe`.
 4. **It does not deliver the injections it finds.** The agent reads the report, so a finding about a suspicious file gives its
    path, line and rule, and never its text. Names that a repo can choose (MCP servers, remotes, files, folders) are shown only
    if they look like a name.
@@ -199,8 +202,9 @@ Nine collectors run in parallel threads and return findings, each with the capab
 a whole one: GitHub's reads issues that anyone can open, reads your private repos and can publish.
 
 **Seeing the agent's environment, not the server's.** MCP clients can start servers with a filtered environment, so a naive
-scanner would report "all clear" while the agent holds your `GITHUB_TOKEN`. On Linux, the server walks up its parent
-processes, skips `uv`, and reads the agent's variables and flags from `/proc/<pid>`.
+scanner would report "all clear" while the agent holds your `GITHUB_TOKEN`. The server walks up its parent processes, skips
+`uv`, and reads the agent's variables and flags: from `/proc/<pid>` on Linux, and from the memory of the process on Windows, which
+is where Windows keeps them. If it cannot, the report says so.
 
 ## Evals
 
@@ -218,9 +222,11 @@ instead of trusting the model. The method, the mistakes and how to run them are 
 
 ## Known limitations
 
-- Built for Linux. On macOS the agent's environment cannot be read (only what the client passes to the server), and Claude
-  Desktop's config is looked up in its Linux path. Windows is not supported.
-- `/proc/<pid>/environ` is the environment the agent started with. Variables it set later are not visible.
+- Built for Linux and Windows. On macOS the agent's environment cannot be read (only what the client passes to the server), and
+  Claude Desktop's config is looked up in its Linux path.
+- On Windows, scheduled tasks are not checked. If you use WSL, a scan inside it does not look at your Windows user folder, and a scan
+  in Windows does not look inside WSL.
+- On Linux, `/proc/<pid>/environ` is the environment the agent started with. Variables it set later are not visible.
 - With `verify: false`, installed CLIs (`gh`, `aws`, `kubectl`) may still contact their own service to report the session.
 - GitHub does not list the permissions of fine-grained tokens, so those keep their base severity.
 - What an MCP server can do is inferred from its name, command and arguments. For example, `mcp-server-git` is not flagged even
@@ -241,6 +247,8 @@ instead of trusting the model. The method, the mistakes and how to run them are 
 claude mcp remove what-can-it-reach -s user
 rm -rf ~/.local/state/what-can-it-reach-mcp   # only exists if you checked the tools of your MCP servers
 ```
+
+In PowerShell, the second line is `Remove-Item -Recurse $env:LOCALAPPDATA\what-can-it-reach-mcp`.
 
 ## Development
 

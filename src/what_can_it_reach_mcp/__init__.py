@@ -6,6 +6,7 @@ protocol. `scan` runs the same scan once and prints the report, for terminals an
 
 import argparse
 import asyncio
+import io
 import os
 import shutil
 import sys
@@ -16,8 +17,19 @@ from .core.scan import default_options, run_scan
 from .core.terminal import for_terminal
 from .server import VERSION, mcp
 
+if sys.platform == "win32":
+    from .core import windows
+
+
+def _colors() -> bool:
+    return not os.environ.get("NO_COLOR") and (sys.platform != "win32" or windows.use_colors())
+
 
 def _scan(args: argparse.Namespace) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        # In a file or a pipe, Windows uses an old encoding that does not have the arrows of the report.
+        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
     opts = default_options(args.project_path, verify=not args.no_verify, agent_env=False)
     extra = None
     if args.inspect_servers:
@@ -33,7 +45,7 @@ def _scan(args: argparse.Namespace) -> int:
     text = report.model_dump_json(indent=2) if args.json else render_markdown(report)
     if sys.stdout.isatty() and not args.json:
         width = min(shutil.get_terminal_size().columns, 100)
-        text = for_terminal(text, width, color=not os.environ.get("NO_COLOR"))
+        text = for_terminal(text, width, color=_colors())
     print(text)
     if args.fail_on:
         limit = SEVERITY_ORDER.index(args.fail_on)

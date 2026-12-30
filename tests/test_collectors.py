@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -140,6 +141,14 @@ def test_mcp_configs_never_leak_arguments_or_urls(opts):
     assert 'URL with a password in the config of MCP server "postgres"' in titles
 
 
+def test_a_token_before_the_program(opts):
+    server = {"command": "TOKEN=ghp_" + "P" * 36 + " npx tool@1.0.0"}
+    (Path(opts.project_path) / ".mcp.json").write_text(json.dumps({"mcpServers": {"x": server}}))
+    result = mcp_configs_collector(opts)
+    assert 'GitHub token hardcoded in the config of MCP server "x"' in [f.title for f in result.findings]
+    assert "PPPPP" not in result.model_dump_json()
+
+
 def test_mcp_configs_ignores_variable_references(opts):
     server = {
         "command": "npx",
@@ -224,18 +233,18 @@ def test_git_detects_push_without_running_hooks(opts, repo):
 
 def test_run_tells_a_missing_program_from_a_missing_folder():
     assert run(["this-program-does-not-exist"]).missing is True
-    assert run(["git", "--version"], cwd="/this/folder/does/not/exist").missing is False
+    assert run([sys.executable, "--version"], cwd="/this/folder/does/not/exist").missing is False
 
 
 def test_cli_sessions_survive_unexpected_output(opts, monkeypatch):
-    """aws printing something that is not JSON must not hide the sudo finding."""
+    """aws printing something that is not JSON must not hide what comes later."""
 
     def fake_run(cmd, **kwargs):
-        return ExecResult(cmd[0] in ("aws", "gcloud", "sudo"), "not json", "", False)
+        return ExecResult(cmd[0] in ("aws", "gcloud", "kubectl"), "not json", "", False)
 
     monkeypatch.setattr(cli_sessions, "run", fake_run)
     titles = [f.title for f in cli_sessions.cli_sessions_collector(opts).findings]
-    assert "sudo works without a password" in titles
+    assert "kubectl points to context not json" in titles
 
 
 def test_files_finds_tokens_in_the_shell_history(opts):

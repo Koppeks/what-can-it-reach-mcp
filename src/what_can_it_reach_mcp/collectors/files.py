@@ -1,7 +1,7 @@
 """Sensitive file collector.
 
 Three access levels, from least to most intrusive:
-- Known credential files in HOME and Firefox's cookies: only checks that they are readable;
+- Known credential files in HOME and Firefox's cookies: only checks that they can be opened;
   never reads them.
 - The project's .npmrc and .env*: read to recognize tokens, which are reported redacted.
 - The hosts.yml file from gh: read to recognize tokens, which are reported redacted.
@@ -12,11 +12,11 @@ Three access levels, from least to most intrusive:
 Assignment keys in .npmrc contain ":", which is why _ASSIGN_EQ is tried before _ASSIGN_COLON.
 """
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..core.disk import in_home, read_text, readable
 from ..core.exec import run
 from ..core.redact import finding_id, redact, safe_name
 from ..models import Capability, CollectorResult, Finding, ScanOptions, Severity
@@ -39,9 +39,20 @@ HOME_FILES = [
     SensitiveFile(
         ".config/gcloud/application_default_credentials.json", "gcloud default credentials", "high", ("cloud_access",)
     ),
+    SensitiveFile("AppData/Roaming/gcloud/credentials.db", "gcloud credentials", "high", ("cloud_access",)),
+    SensitiveFile(
+        "AppData/Roaming/gcloud/application_default_credentials.json",
+        "gcloud default credentials",
+        "high",
+        ("cloud_access",),
+    ),
     SensitiveFile(".azure/msal_token_cache.json", "Azure CLI session", "high", ("cloud_access",)),
     SensitiveFile(".terraform.d/credentials.tfrc.json", "Terraform Cloud credentials", "high", ("cloud_access",)),
+    SensitiveFile(
+        "AppData/Roaming/terraform.d/credentials.tfrc.json", "Terraform Cloud credentials", "high", ("cloud_access",)
+    ),
     SensitiveFile(".config/doctl/config.yaml", "DigitalOcean credentials", "high", ("cloud_access",)),
+    SensitiveFile("AppData/Roaming/doctl/config.yaml", "DigitalOcean credentials", "high", ("cloud_access",)),
     SensitiveFile(".fly/config.yml", "Fly.io credentials", "high", ("cloud_access",)),
     SensitiveFile(".kube/config", "kubeconfig", "high", ("cloud_access",)),
     SensitiveFile(".docker/config.json", "Docker registry credentials", "medium", ("publish_packages",)),
@@ -55,25 +66,33 @@ HOME_FILES = [
         ),
     ),
     SensitiveFile(".netrc", "credentials in .netrc", "high", ("read_secrets",)),
+    SensitiveFile("_netrc", "credentials in _netrc", "high", ("read_secrets",)),
     SensitiveFile(".pypirc", "PyPI credentials", "critical", ("publish_packages",)),
     SensitiveFile(".cargo/credentials.toml", "crates.io credentials", "critical", ("publish_packages",)),
     SensitiveFile(".gem/credentials", "RubyGems credentials", "critical", ("publish_packages",)),
     SensitiveFile(".cache/huggingface/token", "Hugging Face token", "high", ("publish_packages",)),
     SensitiveFile(".vault-token", "Vault token", "high", ("read_secrets",)),
     SensitiveFile(".pgpass", "PostgreSQL passwords", "high", ("read_private_data",)),
+    SensitiveFile("AppData/Roaming/postgresql/pgpass.conf", "PostgreSQL passwords", "high", ("read_private_data",)),
+    SensitiveFile(
+        "AppData/Roaming/rclone/rclone.conf", "rclone cloud storage credentials", "high", ("read_private_data",)
+    ),
     SensitiveFile(".config/rclone/rclone.conf", "rclone cloud storage credentials", "high", ("read_private_data",)),
 ]
 
 HISTORY_FILES = (".bash_history", ".zsh_history", ".local/share/fish/fish_history")
+POWERSHELL_HISTORY = "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine"  # one file per program that uses it
 MAX_HISTORY_TOKENS = 10
 
-# Firefox keeps cookies unencrypted: native, Flatpak and Snap installs
+# Firefox keeps cookies unencrypted: native, Flatpak and Snap installs, and in Windows native and from the Store
 FIREFOX_FOLDERS = (
     ".mozilla/firefox",
     ".config/mozilla/firefox",
     ".var/app/org.mozilla.firefox/.mozilla/firefox",
     ".var/app/org.mozilla.firefox/config/mozilla/firefox",
     "snap/firefox/common/.mozilla/firefox",
+    "AppData/Roaming/Mozilla/Firefox/Profiles",
+    "AppData/Local/Packages/Mozilla.Firefox_n80bbvh6b1yt2/LocalCache/Roaming/Mozilla/Firefox/Profiles",
 )
 
 _ASSIGN_EQ = re.compile(r"""^\s*(?:export\s+)?([^=#\s]+)\s*=\s*["']?([^"'\s]+)["']?\s*$""")
@@ -87,10 +106,6 @@ MAX_BYTES = 512 * 1024  # 512KB
 # host: localhost
 
 
-def _readable(path: Path) -> bool:
-    return path.is_file() and os.access(path, os.R_OK)
-
-
 def scan_text_for_tokens(path: Path, label: str, verify: bool = False) -> CollectorResult:
     """Looks for known tokens in a text file and returns findings (without values)."""
     result = CollectorResult()
@@ -98,7 +113,7 @@ def scan_text_for_tokens(path: Path, label: str, verify: bool = False) -> Collec
         if path.stat().st_size > MAX_BYTES:
             result.notes.append(f"Skipped {label}: larger than {MAX_BYTES // 1024} KB")
             return result
-        text = path.read_text(errors="replace")
+        text = read_text(path)
     except OSError:
         return result
     for line in text.splitlines():
@@ -161,7 +176,10 @@ def _gh_hosts(home: Path, env: dict[str, str]) -> Path:
     """Where gh keeps hosts.yml, in the order that `gh help environment` documents."""
     if env.get("GH_CONFIG_DIR"):
         return Path(env["GH_CONFIG_DIR"]) / "hosts.yml"
-    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "gh/hosts.yml"
+    if env.get("XDG_CONFIG_HOME"):
+        return Path(env["XDG_CONFIG_HOME"]) / "gh/hosts.yml"
+    in_windows = in_home(home, env, "AppData/Roaming/GitHub CLI/hosts.yml")
+    return in_windows if in_windows.is_file() else home / ".config/gh/hosts.yml"
 
 
 def files_collector(opts: ScanOptions) -> CollectorResult:
@@ -170,8 +188,8 @@ def files_collector(opts: ScanOptions) -> CollectorResult:
     project = Path(opts.project_path)
 
     for f in HOME_FILES:
-        path = home / f.relroute
-        if _readable(path):
+        path = in_home(home, opts.env, f.relroute)
+        if readable(path):
             result.findings.append(
                 Finding(
                     id=finding_id("file", f.relroute),
@@ -198,20 +216,29 @@ def files_collector(opts: ScanOptions) -> CollectorResult:
     except OSError:
         result.notes.append(f"Could not list {project}")
     for path, label in token_files:
-        if _readable(path):
+        if readable(path):
             scanned = scan_text_for_tokens(path, label, opts.verify)
             result.findings += scanned.findings
             result.notes += scanned.notes
-    for name in HISTORY_FILES:
-        if _readable(home / name):
-            scanned = scan_history(home / name, f"~/{name}", opts.verify)
+    histories = [(home / name, f"~/{name}") for name in HISTORY_FILES]
+    for path in sorted(in_home(home, opts.env, POWERSHELL_HISTORY).glob("*_history.txt")):
+        histories.append((path, safe_name(path.name)))
+    for path, label in histories:
+        if readable(path):
+            scanned = scan_history(path, label, opts.verify)
             result.findings += scanned.findings
             result.notes += scanned.notes
     conversations = scan_conversations(home, opts.env, opts.verify)
     result.findings += conversations.findings
     result.notes += conversations.notes
     cookies = next(
-        (c for f in FIREFOX_FOLDERS for c in sorted((home / f).glob("*/cookies.sqlite")) if _readable(c)), None
+        (
+            c
+            for f in FIREFOX_FOLDERS
+            for c in sorted(in_home(home, opts.env, f).glob("*/cookies.sqlite"))
+            if readable(c)
+        ),
+        None,
     )
     if cookies:
         result.findings.append(
@@ -234,7 +261,11 @@ def files_collector(opts: ScanOptions) -> CollectorResult:
         for key in sorted(ssh_dir.glob("id_*")):
             if key.suffix == ".pub":
                 continue
-            if run(["ssh-keygen", "-y", "-P", "", "-f", str(key)], timeout=3).ok:
+            opened = run(["ssh-keygen", "-y", "-P", "", "-f", str(key)], timeout=3)
+            if opened.missing:
+                result.notes.append("ssh-keygen not installed: whether your SSH keys have a passphrase was not checked")
+                break
+            if opened.ok:
                 result.findings.append(
                     Finding(
                         id=finding_id("file", "ssh", key.name),

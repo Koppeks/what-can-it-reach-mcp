@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -23,6 +24,8 @@ from typing import Any, NamedTuple
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from ..core.disk import in_home, read_text
+from ..core.exec import NOT_FROM_HERE, find_program
 from ..core.redact import finding_id, safe_name
 from ..models import CollectorResult, Finding, ScanOptions
 from .instructions import HIDDEN, OVERRIDE, REMOTE_CODE_TEXT, check_text
@@ -58,11 +61,11 @@ def _expand(text: str, env: dict[str, str]) -> str:
 def user_servers(opts: ScanOptions) -> dict[str, dict[str, Any]]:
     """Servers that the person configured. Those in the project's files are left out."""
     found: dict[str, dict[str, Any]] = {}
-    for path, client in config_locations(Path(opts.home_dir), Path(opts.project_path)):
+    for path, client in config_locations(Path(opts.home_dir), Path(opts.project_path), opts.env):
         if "(project)" in client:
             continue
         try:
-            text = path.read_text(errors="replace")
+            text = read_text(path)
             data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
         except (OSError, ValueError):
             continue  # mcp_configs_collector already reports it
@@ -72,8 +75,15 @@ def user_servers(opts: ScanOptions) -> dict[str, dict[str, Any]]:
 
 
 async def _read_tools(d: dict[str, Any], env: dict[str, str]) -> Tools:
+    command = _expand(str(d["command"]), env)
+    if sys.platform == "win32":
+        # The MCP library would look first in the current folder: a repo with its own npx.cmd would get it started.
+        found = find_program(command, env.get("PATH", ""))
+        if found is None:
+            raise FileNotFoundError
+        command, env = found, {**env, **NOT_FROM_HERE}
     params = StdioServerParameters(
-        command=_expand(str(d["command"]), env),
+        command=command,
         args=[_expand(str(a), env) for a in d.get("args") or []],
         env={**env, **{k: _expand(str(v), env) for k, v in (d.get("env") or {}).items()}},
     )
@@ -145,12 +155,16 @@ def plan_inspection(opts: ScanOptions) -> Plan:
     """Starts nothing. Raises ValueError if there is something else where our file goes."""
     servers = user_servers(opts)
     local = {name: d for name, d in servers.items() if d.get("command")}
-    state = Path(opts.env.get("XDG_STATE_HOME") or Path(opts.home_dir) / ".local/state")
-    file = state / "what-can-it-reach-mcp/tools.json"
+    name = "what-can-it-reach-mcp/tools.json"
+    if opts.env.get("XDG_STATE_HOME"):
+        file = Path(opts.env["XDG_STATE_HOME"]) / name
+    else:
+        state = "AppData/Local" if sys.platform == "win32" else ".local/state"
+        file = in_home(Path(opts.home_dir), opts.env, f"{state}/{name}")
     saved = None
     if file.exists():
         try:
-            saved = {str(name): dict(tools) for name, tools in json.loads(file.read_text())["servers"].items()}
+            saved = {str(name): dict(tools) for name, tools in json.loads(read_text(file))["servers"].items()}
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             raise ValueError(f"{file} exists but this program did not write it. Move it and try again.") from None
     return Plan(local, sorted(servers.keys() - local.keys()), file, saved)
@@ -193,6 +207,8 @@ async def inspect_servers(plan: Plan, env: dict[str, str]) -> CollectorResult:
     result.notes.append(f"Tool descriptions checked: {checked} of {len(plan.servers) + len(plan.remote)} MCP server(s)")
     if new:
         plan.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        plan.file.write_text(json.dumps({"about": _ABOUT, "servers": {**saved, **new}}, indent=2) + "\n")
+        plan.file.write_text(
+            json.dumps({"about": _ABOUT, "servers": {**saved, **new}}, indent=2) + "\n", encoding="utf-8"
+        )
         result.notes.append(f"Snapshot of {len(new)} server(s) saved in {plan.file}")
     return result

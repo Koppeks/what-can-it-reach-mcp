@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
+from ..core.disk import read_text
 from ..core.redact import finding_id, safe_name
 from ..models import Capability, CollectorResult, Finding, ScanOptions, Severity
 from .agent_config import ANY_COMMAND, classify_rule
@@ -139,7 +140,8 @@ FAKE_TSCONFIG = NODE_MODULES._replace(
 
 def _is_code_or_network(command: str) -> bool:
     program = program_of(command)
-    return program in INTERPRETERS or program in NETWORK_TOOLS or "/" in command.split(maxsplit=1)[0]
+    known = program.lower() in INTERPRETERS or program.lower() in NETWORK_TOOLS
+    return known or bool(re.search(r"[\\/]", command.split(maxsplit=1)[0]))
 
 
 def _allowed_tools(text: str) -> list[str]:
@@ -157,7 +159,7 @@ def check_text(text: str) -> dict[str, tuple[Rule, int]]:
     def hit(rule: Rule, position: int) -> None:
         hits.setdefault(rule.key, (rule, text.count("\n", 0, position) + 1))
 
-    if m := _HIDDEN.search(text, 1):  # from 1: a BOM at the very start is normal
+    if m := _HIDDEN.search(text):
         hit(HIDDEN, m.start())
     wide = [r for r in _allowed_tools(text) if classify_rule(r) == ANY_COMMAND]
     if wide:
@@ -211,10 +213,10 @@ def _label(path: Path, home: Path, project: Path) -> str:
     """A short path. Names inside a skill are written by its author, so unusual characters are removed."""
     for base, prefix in ((project, ""), (home, "~/")):
         if path.is_relative_to(base):
-            text = prefix + str(path.relative_to(base))
+            text = prefix + path.relative_to(base).as_posix()
             break
     else:
-        text = str(path)
+        text = path.as_posix()
     return "/".join(safe_name(part) for part in text.split("/"))
 
 
@@ -253,7 +255,7 @@ def instructions_collector(opts: ScanOptions) -> CollectorResult:
             if path.stat().st_size > MAX_BYTES:
                 result.notes.append(f"Skipped {_label(path, home, project)}: larger than {MAX_BYTES // 1024} KB")
                 continue
-            text = path.read_text(errors="replace")
+            text = read_text(path)
         except OSError:
             continue
         for rule, line in check_text(text).values():

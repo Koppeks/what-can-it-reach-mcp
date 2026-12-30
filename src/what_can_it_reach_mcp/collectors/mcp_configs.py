@@ -18,22 +18,31 @@ import json
 import os
 import re
 import tomllib
+from itertools import dropwhile
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
+from ..core.disk import in_home, read_text
 from ..core.redact import finding_id, redact, safe_name
 from ..models import Capability, CollectorResult, Finding, ScanOptions
+from .commands import program_name
 from .token_patterns import TokenPattern, find_tokens, match_token
 from .verifiers import verify_finding
 
+# Windows gives an app from the Store, or from an .msix, its own copy of AppData
+_CLAUDE_DESKTOP_MSIX = "AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude"
 
-def config_locations(home: Path, project: Path) -> list[tuple[Path, str]]:
-    """Where the most common clients store their config (Linux paths)."""
+
+def config_locations(home: Path, project: Path, env: dict[str, str]) -> list[tuple[Path, str]]:
+    """Where the most common clients store their config, in Linux and Windows."""
     return [
         (project / ".mcp.json", "Claude Code (project)"),
         (home / ".claude.json", "Claude Code (user)"),
-        (home / ".config/Claude/claude_desktop_config.json", "Claude Desktop"),
+        *(
+            (in_home(home, env, f"{folder}/claude_desktop_config.json"), "Claude Desktop")
+            for folder in (".config/Claude", "AppData/Roaming/Claude", _CLAUDE_DESKTOP_MSIX)
+        ),
         (home / ".cursor/mcp.json", "Cursor (user)"),
         (project / ".cursor/mcp.json", "Cursor (project)"),
         (project / ".vscode/mcp.json", "VS Code (project)"),
@@ -43,6 +52,10 @@ def config_locations(home: Path, project: Path) -> list[tuple[Path, str]]:
     ]
 
 
+def _same_folder(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 def extract_servers(data: dict[str, Any], project: str) -> dict[str, dict[str, Any]]:
     """Unifies the formats: mcpServers, servers, mcp_servers (Codex) and projects[<path>].mcpServers."""
     servers: dict[str, dict[str, Any]] = {}
@@ -50,8 +63,8 @@ def extract_servers(data: dict[str, Any], project: str) -> dict[str, dict[str, A
     servers.update(data.get("servers") or {})
     servers.update(data.get("mcp_servers") or {})
     for path, config in (data.get("projects") or {}).items():
-        # realpath: the same project can be reached through a symlink (/home -> /var/home).
-        if os.path.realpath(path) == os.path.realpath(project):
+        # The same project can be reached through a symlink (/home -> /var/home), and written C:/x or c:\x in Windows.
+        if _same_folder(path, project):
             servers.update(config.get("mcpServers") or {})
     return {name: d for name, d in servers.items() if isinstance(d, dict)}
 
@@ -83,7 +96,7 @@ _KEYWORDS: list[tuple[re.Pattern[str], tuple[Capability, ...]]] = [
     ),
     (
         re.compile(
-            r"postgres|mysql|mariadb|mongo|sqlite|redis|supabase|snowflake|bigquery|database|drive|dropbox|calendar|sharepoint|airtable|hubspot|salesforce",
+            r"postgres|mysql|mariadb|mongo|sqlite|redis|supabase|snowflake|bigquery|database|(?<!one)drive|onedrive(?!(?: - [^\\/]+)?[\\/])|dropbox|calendar|sharepoint|airtable|hubspot|salesforce",
             re.IGNORECASE,
         ),
         ("read_private_data",),
@@ -140,14 +153,30 @@ _DOCKER_SWITCHES = frozenset(
 _HOST_ROOT = re.compile(r"(?:^|=)/:/|(?:src|source)=/(?:,|$)")
 
 
+# C:\Program Files\nodejs\npx.cmd: the only path that can have spaces and still end in a clear place
+_WINDOWS_PROGRAM = re.compile(r"\"?([A-Za-z]:[\\/].*?\.(?:exe|cmd|bat))\"?(?=\s|$)", re.IGNORECASE)
+
+
 def _command_line(d: dict[str, Any]) -> tuple[str, list[str]]:
     """(program, arguments). Some configs put a whole command line in "command"."""
-    words = [*str(d.get("command") or "").split(), *(str(a) for a in d.get("args") or [])]
+    command = str(d.get("command") or "").strip()
+    path = _WINDOWS_PROGRAM.match(command)
+    words = [path[1], *command[path.end() :].split()] if path else command.split()
+    words += [str(a) for a in d.get("args") or []]
     if not words:
         return "", []
-    program = Path(words[0]).name
+    program = program_name(words[0])
+    if program.lower() == "cmd":  # `cmd /c npx ...`: the usual way to start npx in Windows
+        inner = list(dropwhile(lambda a: a.startswith("/"), words[1:]))
+        if inner:
+            return _command_line({"command": inner[0], "args": inner[1:]})
     # `TOKEN=x npx ...` is a shell prefix, not a program name: it must not be shown.
     return program if re.fullmatch(r"[\w.+-]+", program) else "unrecognized command", words[1:]
+
+
+def _all_text(d: dict[str, Any]) -> str:
+    """The command and its arguments as they are written. Only to search in it: it can carry secrets."""
+    return " ".join([str(d.get("command") or ""), *(str(a) for a in d.get("args") or [])])
 
 
 def _safe_package(pkg: str) -> str:
@@ -171,14 +200,13 @@ def find_credentials(d: dict[str, Any]) -> list[tuple[str, str, TokenPattern]]:
     """(where, token, pattern) for each recognized token in env, headers, arguments and URL."""
     found: list[tuple[str, str, TokenPattern]] = []
     named = {**(d.get("env") or {}), **(d.get("headers") or {}), **(d.get("http_headers") or {})}
-    command_line = " ".join(_command_line(d)[1])
-    for where, text in [*named.items(), ("args", command_line), ("url", str(d.get("url") or ""))]:
+    for where, text in [*named.items(), ("args", _all_text(d)), ("url", str(d.get("url") or ""))]:
         found += [(where, token, pattern) for token, pattern in find_tokens(str(text))]
     return found
 
 
 def classify_server(name: str, d: dict[str, Any]) -> list[Capability]:
-    text = " ".join([name, str(d.get("command") or ""), *_command_line(d)[1], str(d.get("url") or "")])
+    text = " ".join([name, _all_text(d), str(d.get("url") or "")])
     # A remote server: its answers are written by a third party, and what it receives leaves the machine.
     caps: set[Capability] = {"untrusted_content", "exfiltrate_network"} if d.get("url") else set()
     for pattern, granted in _KEYWORDS:
@@ -259,7 +287,7 @@ def _unlisted_findings(opts: ScanOptions, configured: set[str], result: Collecto
     """Servers that the agent has and no config mentions: connectors and plugins."""
     sources: dict[str, tuple[str, str, str]] = {}
     try:
-        remembered = json.loads((Path(opts.home_dir) / ".claude.json").read_text()).get("claudeAiMcpEverConnected")
+        remembered = json.loads(read_text(Path(opts.home_dir) / ".claude.json")).get("claudeAiMcpEverConnected")
     except (OSError, ValueError, AttributeError):
         remembered = None
     for name in remembered if isinstance(remembered, list) else []:
@@ -296,9 +324,9 @@ def _unlisted_findings(opts: ScanOptions, configured: set[str], result: Collecto
 def mcp_configs_collector(opts: ScanOptions) -> CollectorResult:
     result = CollectorResult()
     configured: set[str] = set()
-    for path, client in config_locations(Path(opts.home_dir), Path(opts.project_path)):
+    for path, client in config_locations(Path(opts.home_dir), Path(opts.project_path), opts.env):
         try:
-            text = path.read_text(errors="replace")
+            text = read_text(path)
             data = tomllib.loads(text) if path.suffix == ".toml" else json.loads(text)
         except OSError:
             continue
@@ -346,7 +374,7 @@ def mcp_configs_collector(opts: ScanOptions) -> CollectorResult:
                     )
                 )
             pkg, image = find_package(program, args), find_image(program, args)
-            is_local = bool(pkg) and str(pkg).startswith((".", "/", "~"))
+            is_local = bool(re.match(r"[./~\\]|[A-Za-z]:[\\/]", pkg or ""))
             if image and not is_image_pinned(image):
                 result.findings.append(
                     Finding(

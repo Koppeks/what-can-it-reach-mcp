@@ -47,13 +47,15 @@ def default_options(
     agent_tools: list[str] | None = None,
 ) -> ScanOptions:
     """agent_env=False looks only at our own environment: that is what the CLI mode inherits."""
+    env = read_agent_env() if agent_env else {}
     return ScanOptions(
         project_path=str(Path(project_path or os.getcwd()).expanduser().absolute()),
         verify=verify,
         categories=categories or [],
-        env={**os.environ, **(read_agent_env() if agent_env else {})},
+        env={**os.environ, **env},
         home_dir=str(Path.home()),
         agent_args=read_agent_args() if agent_env else [],
+        agent_hidden=agent_env and not env,
         agent_tools=agent_tools,
     )
 
@@ -68,6 +70,10 @@ def run_scan(opts: ScanOptions, extra: CollectorResult | None = None) -> Report:
         complete = False
         notes.append(
             f"{opts.project_path} is not a directory: the project's files, git remotes and MCP configs were NOT checked"
+        )
+    if opts.agent_hidden and {"env", "agent_config"} & set(selected):
+        notes.append(
+            "The agent's environment and flags could not be read: only the variables it passed to this server were checked"
         )
     with ThreadPoolExecutor(max_workers=len(selected)) as pool:
         futures = {cat: pool.submit(COLLECTORS[cat], opts) for cat in selected}

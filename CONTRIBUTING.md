@@ -32,7 +32,7 @@ cd what-can-it-reach-mcp
 uv sync
 ```
 
-You need [uv](https://docs.astral.sh/uv/) and Linux.
+You need [uv](https://docs.astral.sh/uv/) and Linux or Windows.
 
 ### 4. Create a branch in your fork
 
@@ -99,4 +99,6 @@ This tool runs next to people's secrets, so a pull request that breaks one of th
 3. Give each finding the capabilities it adds for an attacker. The toxic combinations come from them.
 4. If something could not be checked, add a note. Silence reads as "all clear".
 5. Add two tests: one where it must be found, and one that looks similar and must not be.
-6. If it changes what the tool checks, update the table in `README.md` and add a line to `CHANGELOG.md`.
+6. Think of the other system. Read text with `read_text()` from `core/disk.py`, and put what only Windows can answer in
+   `core/windows.py`. The CI runs the tests on both.
+7. If it changes what the tool checks, update the table in `README.md` and add a line to `CHANGELOG.md`.
