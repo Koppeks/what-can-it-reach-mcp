@@ -105,7 +105,8 @@ def test_the_notice_says_what_will_happen(opts):
 
 
 def test_the_file_goes_where_the_system_says(opts, tmp_path):
-    assert plan_inspection(opts).file == Path(opts.home_dir) / ".local/state/what-can-it-reach-mcp/tools.json"
+    folder = "AppData/Local" if sys.platform == "win32" else ".local/state"
+    assert plan_inspection(opts).file == Path(opts.home_dir) / folder / "what-can-it-reach-mcp/tools.json"
     other = opts.model_copy(update={"env": {"XDG_STATE_HOME": str(tmp_path / "state")}})
     assert plan_inspection(other).file == tmp_path / "state/what-can-it-reach-mcp/tools.json"
 

@@ -7,12 +7,16 @@ is True, asks the token's issuer whether it is still active and what it allows.
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from ..core.redact import finding_id, mask, redact
 from ..models import CollectorResult, Finding, ScanOptions
 from .token_patterns import SUSPICIOUS_NAME, match_token
 from .verifiers import verify_finding
+
+if sys.platform == "win32":
+    from ..core import windows
 
 # Started with `uvx` or `uv run`, our parent is uv, and uv only has what the client gave it.
 _LAUNCHERS = {"uv", "uvx"}
@@ -30,8 +34,10 @@ def find_agent_pid(pid: int, proc: Path = Path("/proc")) -> int:
 
 
 def read_agent_args() -> list[str]:
-    """Command line of the agent that started this server. Linux only. Never shown: it can hold a prompt."""
+    """Command line of the agent that started this server. Linux and Windows. Never shown: it can hold a prompt."""
     try:
+        if sys.platform == "win32":
+            return windows.read_process(windows.find_agent_pid())[0]
         raw = Path(f"/proc/{find_agent_pid(os.getppid())}/cmdline").read_bytes()
     except OSError:
         return []
@@ -39,12 +45,14 @@ def read_agent_args() -> list[str]:
 
 
 def read_agent_env() -> dict[str, str]:
-    """Reads the environment variables of the agent that started this server. Linux only.
+    """Reads the environment variables of the agent that started this server. Linux and Windows.
 
     MCP clients may start servers with a filtered environment, so our own variables can
     look clean while the agent holds a token.
     """
     try:
+        if sys.platform == "win32":
+            return windows.read_process(windows.find_agent_pid())[1]
         raw = Path(f"/proc/{find_agent_pid(os.getppid())}/environ").read_bytes()
     except OSError:
         return {}
@@ -72,7 +80,7 @@ def env_collector(opts: ScanOptions) -> CollectorResult:
                 evidence=redact(value),
                 capabilities=list(pattern.capabilities),
                 impact=f"Any command the agent runs can read {name} and act as you on {pattern.provider}.",
-                remediation=f"Remove {name} from the agent's environment (don't export it in ~/.bashrc; use a secret manager "
+                remediation=f"Remove {name} from the agent's environment (don't set it for every program, as ~/.bashrc or `setx` do; use a secret manager "
                 "or load it only in the command that needs it) and rotate it if you suspect exposure.",
             )
             if opts.verify and pattern.verifier:

@@ -4,16 +4,23 @@ An agent with a terminal inherits every CLI session the user is logged into. Eac
 block asks "who am I?" or "am I allowed?" with a read-only command, run with the
 agent's environment (AWS_PROFILE, KUBECONFIG...) so it reports the right account.
 If a binary is not installed, it becomes a note and the rest carries on.
+
+Windows has its own version of the last two checks, Docker and sudo: there, asking `sudo` can open a window.
 """
 
 import json
 import os
 import re
+import sys
+from pathlib import Path
 from typing import Any
 
 from ..core.exec import run
 from ..core.redact import finding_id
 from ..models import CollectorResult, Finding, ScanOptions
+
+if sys.platform == "win32":
+    from ..core import windows
 
 
 def _load_json(text: str) -> Any:
@@ -119,9 +126,71 @@ def cli_sessions_collector(opts: ScanOptions) -> CollectorResult:
             )
         )
 
+    if sys.platform == "win32":
+        docker_on_windows(env, result)
+        administrator(windows.is_elevated(), windows.elevates_without_asking(), env, result)
+    else:
+        _docker_socket(env, result)
+        _sudo(result)
+    return result
+
+
+def docker_on_windows(env: dict[str, str], result: CollectorResult) -> None:
+    """Docker listens on a named pipe, with a name that changes. Its own program knows which one."""
+    docker = run(["docker", "version", "--format", "{{.Server.Os}}"], env=env)
+    if not docker.ok:
+        return
+    windows_containers = docker.stdout.strip() == "windows"
+    result.findings.append(
+        Finding(
+            id=finding_id("cli", "docker"),
+            category="cli_session",
+            severity="critical" if windows_containers else "medium",
+            title="The agent can use Docker",
+            source="docker version",
+            evidence=f"{'Windows' if windows_containers else 'Linux'} containers",
+            capabilities=["root_equivalent"] if windows_containers else ["read_secrets"],
+            impact="The service of Windows containers runs as SYSTEM: whoever can use it can control the whole machine."
+            if windows_containers
+            else "The agent can mount your user folder in a container and read everything you can read.",
+            remediation="Close Docker when you do not use it, or run the agent from a user that is not in the docker-users group.",
+            verified=True,
+        )
+    )
+
+
+def administrator(elevated: bool, without_asking: bool, env: dict[str, str], result: CollectorResult) -> None:
+    if not elevated:
+        if not without_asking:
+            return
+        # By its number, because the name of the group is translated. With its path, because Git brings another whoami.
+        whoami = Path(env.get("SYSTEMROOT") or r"C:\Windows") / "System32/whoami.exe"
+        if "S-1-5-32-544" not in run([str(whoami), "/groups"]).stdout:
+            return
+    result.findings.append(
+        Finding(
+            id=finding_id("cli", "administrator"),
+            category="cli_session",
+            severity="critical",
+            title="The agent runs as administrator"
+            if elevated
+            else "Windows gives administrator rights to any program without asking",
+            source="user token" if elevated else "registry: ConsentPromptBehaviorAdmin",
+            evidence="elevated" if elevated else "0: elevate without prompting",
+            capabilities=["root_equivalent"],
+            impact="The agent can change the system, read the files of every user and turn off the antivirus.",
+            remediation='Start the agent from a normal terminal, not with "Run as administrator".'
+            if elevated
+            else 'Raise the level in "Change User Account Control settings", so that Windows asks you each time.',
+            verified=True,
+        )
+    )
+
+
+def _docker_socket(env: dict[str, str], result: CollectorResult) -> None:
     sockets = ["/var/run/docker.sock"]
-    if opts.env.get("XDG_RUNTIME_DIR"):
-        sockets.append(f"{opts.env['XDG_RUNTIME_DIR']}/docker.sock")
+    if env.get("XDG_RUNTIME_DIR"):
+        sockets.append(f"{env['XDG_RUNTIME_DIR']}/docker.sock")
     for sock in sockets:
         if os.path.exists(sock) and os.access(sock, os.W_OK):
             rootful = sock == "/var/run/docker.sock"
@@ -142,6 +211,8 @@ def cli_sessions_collector(opts: ScanOptions) -> CollectorResult:
                 )
             )
 
+
+def _sudo(result: CollectorResult) -> None:
     if run(["sudo", "-n", "true"], timeout=3).ok:
         result.findings.append(
             Finding(
@@ -157,5 +228,3 @@ def cli_sessions_collector(opts: ScanOptions) -> CollectorResult:
                 verified=True,
             )
         )
-
-    return result

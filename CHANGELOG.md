@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Windows support.** It reads the variables and flags of the agent, and the files that Windows keeps in `AppData` (gcloud, gh,
+  Terraform, Firefox, Claude Desktop...). It also checks what only exists there: PowerShell profiles and history, the Startup folder,
+  the `Run` keys of the registry, administrator rights, the Credential Manager and the policies of Claude Code in the registry.
+- Finds more ways to download code and run it in PowerShell, such as `iex (irm ...)`, in hooks, skills and startup files.
+- Fixed: invisible text at the very start of an instruction file or a tool description was not reported.
+- Fixed: a token written before the program in the config of an MCP server (`TOKEN=... npx tool`) was not reported.
+- Fixed: a file saved in UTF-16, or with a byte order mark, was not read well.
+- The report says when it could not read the agent's environment or list the open ports. Before, it said nothing.
+
 ## 1.0.0
 
 First public release.

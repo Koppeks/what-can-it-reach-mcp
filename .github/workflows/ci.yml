@@ -10,9 +10,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false # a failure in one system must not hide the result of the other
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,3 +26,5 @@ jobs:
       - run: uv run --no-sync ruff format --check src tests evals docs
       - run: uv run --no-sync mypy src
       - run: uv run --no-sync pytest -q
+      # The tests replace the programs of the machine with fake ones. This runs the real ones.
+      - run: uv run --no-sync what-can-it-reach-mcp scan --no-verify

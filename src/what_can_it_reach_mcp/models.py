@@ -75,6 +75,7 @@ class ScanOptions(BaseModel):
     categories: list[ScanCategory] = []
     env: dict[str, str]
     agent_args: list[str] = []  # command line of the agent, to see flags such as --permission-mode
+    agent_hidden: bool = False  # the agent's environment and command line could not be read
     agent_tools: list[str] | None = None  # servers and tools the agent says it has. None: it was not asked
     home_dir: str
 

@@ -13,18 +13,27 @@ whole line), so findings only name the program: see program_of.
 import json
 import os
 import re
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
+from ..core.disk import read_text
 from ..core.redact import finding_id, redact, safe_name
 from ..models import Capability, CollectorResult, Finding, ScanOptions, Severity
 from .commands import INTERPRETERS, NETWORK_TOOLS, REMOTE_CODE, is_open_ended, program_of
 from .token_patterns import find_tokens
 from .verifiers import verify_finding
 
-MANAGED_SETTINGS = Path("/etc/claude-code/managed-settings.json")
+if sys.platform == "win32":
+    from ..core import windows
+
+MANAGED_SETTINGS = Path(
+    "C:/Program Files/ClaudeCode/managed-settings.json"
+    if sys.platform == "win32"
+    else "/etc/claude-code/managed-settings.json"
+)
 
 # Reading the web and running commands: what a shell agent has when nothing stops it
 _WEB: list[Capability] = ["untrusted_content", "exfiltrate_network"]
@@ -77,9 +86,9 @@ def classify_rule(rule: str) -> RuleKind | None:
     program = program_of(spec)
     if not program:
         return ANY_COMMAND if spec.startswith("*") else None
-    if program in INTERPRETERS:
+    if program.lower() in INTERPRETERS:
         return ANY_COMMAND if is_open_ended(spec) else None
-    if program in NETWORK_TOOLS:
+    if program.lower() in NETWORK_TOOLS:
         return NETWORK
     if program == "gh":
         return GITHUB
@@ -88,28 +97,40 @@ def classify_rule(rule: str) -> RuleKind | None:
     return None
 
 
+def policies() -> tuple[str | None, str | None]:
+    """Settings that a company puts in the registry of Windows: (of the machine, of the user)."""
+    if sys.platform == "win32":
+        return windows.claude_policies()
+    return None, None
+
+
 def _read_claude_settings(opts: ScanOptions, result: CollectorResult) -> list[Settings]:
-    """Settings files that exist, from the highest precedence to the lowest."""
+    """Settings that exist, from the highest precedence to the lowest."""
     home, project = Path(opts.home_dir), Path(opts.project_path)
     user_dir = Path(opts.env.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-    candidates = [
-        (MANAGED_SETTINGS, "managed"),
-        (project / ".claude/settings.local.json", "project local"),
-        (project / ".claude/settings.json", "project"),
-        (user_dir / "settings.json", "user"),
+    machine, user = policies()
+    candidates: list[tuple[Path, str, str | None]] = [
+        (Path(r"HKLM\SOFTWARE\Policies\ClaudeCode"), "managed", machine or ""),
+        (MANAGED_SETTINGS, "managed", None),
+        (Path(r"HKCU\SOFTWARE\Policies\ClaudeCode"), "managed", user or ""),
+        (project / ".claude/settings.local.json", "project local", None),
+        (project / ".claude/settings.json", "project", None),
+        (user_dir / "settings.json", "user", None),
     ]
     found: list[Settings] = []
-    for path, scope in candidates:
+    for path, scope, text in candidates:
+        if text == "" or (scope == "managed" and found):
+            continue  # Claude Code uses the first managed source that has something, and ignores the others
         if scope.startswith("project") and os.path.realpath(path.parent) == os.path.realpath(user_dir):
             continue  # scanning the home itself: it is the same folder as the user settings
         try:
-            data = json.loads(path.read_text(errors="replace"))
+            data = json.loads(read_text(path) if text is None else text)
         except OSError:
             continue
         except ValueError:
             result.notes.append(f"Claude Code: {path} is not valid JSON, not checked")
             continue
-        if isinstance(data, dict):
+        if isinstance(data, dict) and (data or scope != "managed"):
             found.append(Settings(path, scope, data))
     return found
 
@@ -349,7 +370,7 @@ def _claude_code(opts: ScanOptions, result: CollectorResult) -> None:
 def _codex(opts: ScanOptions, result: CollectorResult) -> None:
     path = Path(opts.env.get("CODEX_HOME") or Path(opts.home_dir) / ".codex") / "config.toml"
     try:
-        data = tomllib.loads(path.read_text(errors="replace"))
+        data = tomllib.loads(read_text(path))
     except OSError:
         return
     except tomllib.TOMLDecodeError:

@@ -1,4 +1,6 @@
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -59,17 +61,22 @@ def test_replaced_sudo_in_the_shell(opts, text):
 
 
 def test_replaced_command_in_path(opts, tmp_path):
-    write(str(tmp_path), "system/sudo", "x", executable=True)
-    mine = write(opts.home_dir, ".local/bin/sudo", "x", executable=True)
-    system, own = f"{tmp_path}/system", str(mine.parent)
-    assert [f.source for f in scan(opts, env={"PATH": f"{own}:{system}"})] == [str(mine)]
-    assert scan(opts, env={"PATH": f"{system}:{own}"}) == []
+    name = "sudo.exe" if sys.platform == "win32" else "sudo"
+    system = str(write(str(tmp_path), f"system/{name}", "x", executable=True).parent)
+    mine = write(opts.home_dir, f".local/bin/{name}", "x", executable=True)
+    own = str(mine.parent)
+    assert [f.source for f in scan(opts, env={"PATH": os.pathsep.join([own, system])})] == [str(mine)]
+    assert scan(opts, env={"PATH": os.pathsep.join([system, own])}) == []
     assert scan(opts, env={"PATH": own}) == []
 
 
-@pytest.mark.parametrize("path", [".:/usr/bin", "/usr/bin:", "bin:/usr/bin"])
-def test_current_folder_in_path(opts, path):
-    assert [f.title for f in scan(opts, env={"PATH": path})] == ["Commands are also looked up in the current folder"]
+@pytest.mark.parametrize("entry", [".", "", "bin"])
+def test_current_folder_in_path(opts, tmp_path, entry):
+    titles = [f.title for f in scan(opts, env={"PATH": os.pathsep.join([str(tmp_path), entry])})]
+    if entry == "" and sys.platform == "win32":
+        assert titles == []  # there it means nothing, and many installers leave one
+    else:
+        assert titles == ["Commands are also looked up in the current folder"]
 
 
 def test_repo_files(opts):

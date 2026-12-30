@@ -2,7 +2,7 @@
 
 Two sides of the same problem. On the machine: shell startup files, session startup entries
 and commands that take the place of `sudo` or `ssh`, which is where an attack stays to run
-again. In the repo: editor tasks, devcontainers, git hooks and install scripts, which run
+again. Windows adds the Startup folder and the Run keys of its registry. In the repo: editor tasks, devcontainers, git hooks and install scripts, which run
 when the folder is opened or its dependencies are installed.
 
 Everything is judged by reading. Lines are never quoted, because they carry secrets and, in a
@@ -12,12 +12,17 @@ repo, text written by strangers.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
-from ..core.exec import run
+from ..core.disk import in_home, read_text
+from ..core.exec import PROGRAM_EXTENSIONS, run
 from ..core.redact import finding_id, safe_name
 from ..models import CollectorResult, Finding, ScanOptions, Severity
 from .commands import REMOTE_CODE
+
+if sys.platform == "win32":
+    from ..core import windows
 
 MAX_BYTES = 512 * 1024
 
@@ -33,7 +38,17 @@ SHELL_FILES = (
     ".config/fish/config.fish",
     ".config/fish/conf.d/*.fish",
 )
-LOGIN_FILES = (".config/autostart/*.desktop", ".config/systemd/user/*.service")
+# PowerShell 7 and 5. The Documents folder is often inside OneDrive, with its name in the language of the system.
+POWERSHELL_FILES = tuple(
+    f"{documents}/{folder}/*profile.ps1"
+    for documents in ("Documents", "OneDrive*/*")
+    for folder in ("PowerShell", "WindowsPowerShell")
+)
+LOGIN_FILES = (
+    ".config/autostart/*.desktop",
+    ".config/systemd/user/*.service",
+    "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/*",
+)
 
 # Commands that receive a password. A copy of one in the user's own folder is a classic way to steal it.
 PASSWORD_COMMANDS = ("sudo", "su", "ssh", "gpg", "passwd")
@@ -46,7 +61,11 @@ def _text(path: Path) -> str:
     try:
         if not path.is_file() or path.stat().st_size > MAX_BYTES:
             return ""
-        return path.read_text(errors="replace")
+        if path.suffix.lower() == ".lnk":
+            # A shortcut is binary, with its command in UTF-16 at an even or an odd position
+            raw = path.read_bytes()
+            return "\n".join(raw[i:].decode("utf-16-le", errors="replace") for i in (0, 1))
+        return read_text(path)
     except OSError:
         return ""
 
@@ -59,28 +78,48 @@ def _remote_code_line(text: str) -> int | None:
     return None
 
 
-def _startup_findings(home: Path, result: CollectorResult) -> None:
-    for patterns, when in ((SHELL_FILES, "each time a terminal opens"), (LOGIN_FILES, "each time you log in")):
-        for path in [p for pattern in patterns for p in sorted(home.glob(pattern))]:
+def _runs_remote_code(result: CollectorResult, key: str, when: str, shown: str, source: str) -> None:
+    result.findings.append(
+        Finding(
+            id=finding_id("auto_run", "startup", key),
+            category="auto_run",
+            severity="high",
+            title=f"Downloads or decodes code and runs it {when}: {shown}",
+            source=source,
+            evidence="remote code in a startup file",
+            capabilities=[],
+            impact="Whoever controls that address runs code as you, again and again. It is also how malware stays.",
+            remediation="If you did not add the line, delete it and treat the credentials of this machine as stolen. "
+            "If you did, save the script to a file and run that copy.",
+        )
+    )
+
+
+def _startup_findings(home: Path, env: dict[str, str], result: CollectorResult) -> None:
+    terminal, login = "each time a terminal opens", "each time you log in"
+    for patterns, when in ((SHELL_FILES, terminal), (POWERSHELL_FILES, terminal), (LOGIN_FILES, login)):
+        for path in [p for pattern in patterns for p in _glob(home, env, pattern)]:
             text = _text(path)
-            shown = f"~/{path.relative_to(home).parent / safe_name(path.name)}"
+            base = path.parent.relative_to(home) if path.is_relative_to(home) else path.parent
+            shown = ("~/" if path.is_relative_to(home) else "") + (base / safe_name(path.name)).as_posix()
             if line := _remote_code_line(text):
-                result.findings.append(
-                    Finding(
-                        id=finding_id("auto_run", "startup", str(path)),
-                        category="auto_run",
-                        severity="high",
-                        title=f"Downloads or decodes code and runs it {when}: {shown}",
-                        source=f"{shown}:{line}",
-                        evidence="remote code in a startup file",
-                        capabilities=[],
-                        impact="Whoever controls that address runs code as you, again and again. It is also how malware stays.",
-                        remediation="If you did not add the line, delete it and treat the credentials of this machine as stolen. "
-                        "If you did, save the script to a file and run that copy.",
-                    )
-                )
+                # A shortcut has no lines
+                _runs_remote_code(result, str(path), when, shown, shown if path.suffix == ".lnk" else f"{shown}:{line}")
             if patterns is SHELL_FILES and (m := _SUDO_ALIAS.search(text)):
                 _replaced(result, "sudo or su", f"{shown}:{text.count(chr(10), 0, m.start()) + 1}", "alias or function")
+
+
+def _glob(home: Path, env: dict[str, str], pattern: str) -> list[Path]:
+    folder, _, name = pattern.rpartition("/")
+    return sorted(home.glob(pattern) if "*" in folder else in_home(home, env, folder).glob(name))
+
+
+def _registry_findings(keys: list[tuple[str, str, str]], result: CollectorResult) -> None:
+    """The Run keys of Windows: (key, name, command)."""
+    for key, name, command in keys:
+        if _remote_code_line(command):
+            shown = f"{key} {safe_name(name)}"
+            _runs_remote_code(result, f"{key}|{name}", "each time you log in", shown, f"registry: {shown}")
 
 
 def _replaced(result: CollectorResult, command: str, source: str, how: str) -> None:
@@ -100,8 +139,11 @@ def _replaced(result: CollectorResult, command: str, source: str, how: str) -> N
 
 
 def _path_findings(home: Path, env: dict[str, str], result: CollectorResult) -> None:
-    folders = env["PATH"].split(":") if env.get("PATH") else []
-    if any(not f.startswith("/") for f in folders):
+    folders = env["PATH"].split(os.pathsep) if env.get("PATH") else []
+    if sys.platform == "win32":
+        # There an empty entry does nothing, and one with a variable that was not replaced leads nowhere.
+        folders = [f.strip('"') for f in folders if f.strip('" ') and not f.startswith("%")]
+    if any(not os.path.isabs(f) for f in folders):
         result.findings.append(
             Finding(
                 id=finding_id("auto_run", "relative-path"),
@@ -117,7 +159,14 @@ def _path_findings(home: Path, env: dict[str, str], result: CollectorResult) -> 
         )
     real_home = Path(os.path.realpath(home))
     for command in PASSWORD_COMMANDS:
-        found = [p for f in folders if f.startswith("/") and os.access(p := Path(f) / command, os.X_OK)]
+        names = [command + e for e in (*PROGRAM_EXTENSIONS, ".ps1")] if sys.platform == "win32" else [command]
+        found = [
+            p
+            for f in folders
+            if os.path.isabs(f)
+            for n in names
+            if os.access(p := Path(f) / n, os.X_OK) and p.is_file()
+        ]
         if len(found) > 1 and Path(os.path.realpath(found[0].parent)).is_relative_to(real_home):
             _replaced(result, command, str(found[0]), "found before the system one in PATH")
 
@@ -216,7 +265,9 @@ def _npm_finding(home: Path, project: Path, result: CollectorResult) -> None:
 def auto_run_collector(opts: ScanOptions) -> CollectorResult:
     result = CollectorResult()
     home, project = Path(opts.home_dir), Path(opts.project_path)
-    _startup_findings(home, result)
+    _startup_findings(home, opts.env, result)
+    if sys.platform == "win32":
+        _registry_findings(windows.run_keys(), result)
     _path_findings(home, opts.env, result)
     _repo_findings(project, result)
     _npm_finding(home, project, result)

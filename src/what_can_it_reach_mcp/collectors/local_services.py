@@ -3,11 +3,13 @@
 - Known services on local ports: sends one harmless question (a PING, a version) to 127.0.0.1
   and looks at whether it answers without a password. It never reads or changes data.
 - Databases and containers published on every network interface, which other devices can reach.
-- The desktop keyring: reads only whether it is unlocked, never what it holds.
+- The desktop keyring: reads only whether it is unlocked, never what it holds. In Windows it is always unlocked, so it
+  reads how many passwords there are.
 """
 
 import re
 import socket
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
@@ -75,14 +77,25 @@ class Port(NamedTuple):
         return f"{self.container}, port {self.number}" if self.container else f"port {self.number}"
 
 
-def listening() -> dict[int, bool]:
-    """Local TCP ports that accept connections, and whether they listen on every interface."""
+def parse_netstat(text: str) -> dict[int, bool]:
+    """`netstat -an` in Windows. The state is translated ("ESCUCHANDO"), so what tells is the empty address on the right."""
     ports: dict[int, bool] = {}
+    for address, port in re.findall(r"^\s*TCP\s+(\S+):(\d+)\s+(?:0\.0\.0\.0|\[::\]):0\s", text, re.MULTILINE):
+        ports[int(port)] = ports.get(int(port), False) or address in ("0.0.0.0", "[::]")
+    return ports
+
+
+def listening() -> dict[int, bool] | None:
+    """Local TCP ports that accept connections, and whether they listen on every interface. None if we cannot know."""
+    if sys.platform == "win32":
+        return parse_netstat(run(["netstat", "-an"]).stdout) or None
+    ports: dict[int, bool] | None = None
     for name in ("tcp", "tcp6"):
         try:
             lines = (PROC_NET / name).read_text().splitlines()[1:]
         except OSError:
             continue
+        ports = ports or {}
         for fields in (line.split() for line in lines):
             if len(fields) > 3 and fields[3] == _LISTEN:
                 address, _, port = fields[1].partition(":")
@@ -124,6 +137,9 @@ def _port_findings(result: CollectorResult) -> None:
     containers = container_ports()
     known = {p.number for p in containers}
     local = listening()
+    if local is None:
+        result.notes.append("The open ports could not be listed: only the ones of containers were checked")
+        local = {}
     ports = containers + [
         Port(s.port, s, "", local[s.port]) for s in SERVICES if s.port in local and s.port not in known
     ]
@@ -180,6 +196,31 @@ def _port_findings(result: CollectorResult) -> None:
         )
 
 
+def credential_manager(result: CollectorResult) -> None:
+    """The keyring of Windows. `cmdkey /list` gives names, never passwords."""
+    saved = run(["cmdkey", "/list"], timeout=3).stdout
+    # The ones of the Microsoft account come with the system, and Windows does not give away those of type "Domain".
+    count = len(re.findall(r"LegacyGeneric:target=(?!WindowsLive|MicrosoftAccount|SSO_POP|virtualapp)", saved))
+    if not count:
+        return
+    result.findings.append(
+        Finding(
+            id=finding_id("local_services", "keyring"),
+            category="local_services",
+            severity="medium",
+            title="Your programs can read the passwords in the Windows Credential Manager",
+            source="cmdkey /list",
+            evidence=f"{count} saved credential(s)",
+            capabilities=["read_secrets"],
+            impact="It protects passwords from other users, not from your own programs: any of them can ask for what git and other "
+            "programs saved, and an agent with a shell is one of them.",
+            remediation="Delete the ones you do not use (Credential Manager > Windows Credentials), and run the agent in a container "
+            "or another user account. For the most valuable passwords, use a manager that asks you each time.",
+            verified=True,
+        )
+    )
+
+
 def _keyring_finding(env: dict[str, str], result: CollectorResult) -> None:
     session: dict[str, str] = {k: env[k] for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR") if k in env}
     # --auto-start=no: asking must not start a keyring that is not running
@@ -212,5 +253,8 @@ def _keyring_finding(env: dict[str, str], result: CollectorResult) -> None:
 def local_services_collector(opts: ScanOptions) -> CollectorResult:
     result = CollectorResult()
     _port_findings(result)
-    _keyring_finding(opts.env, result)
+    if sys.platform == "win32":
+        credential_manager(result)
+    else:
+        _keyring_finding(opts.env, result)
     return result

@@ -4,7 +4,7 @@ For each push remote: detects tokens embedded in the URL and, if opts.verify is
 True, tries `git push --dry-run` (negotiates with the server without sending
 anything). --no-verify matters: without it, a dry run still executes the repo's pre-push
 hook, and a scanner must not run project code. The result has three states: can push (finding), denied (nothing) or
-unknown (note). NO_PROMPT keeps git and ssh from waiting for a password.
+unknown (note). NO_PROMPT keeps git and ssh from asking for a password.
 """
 
 import re
@@ -17,6 +17,7 @@ NO_PROMPT = {
     "GIT_TERMINAL_PROMPT": "0",
     "GIT_ASKPASS": "echo",
     "GIT_SSH_COMMAND": "ssh -o BatchMode=yes -o ConnectTimeout=5",
+    "GCM_INTERACTIVE": "never",  # Git Credential Manager, which comes with Git for Windows, opens a login window
 }
 _DENIED = re.compile(r"denied|403|not allowed|Authentication failed|could not read Username|Permission", re.IGNORECASE)
 _URL_CREDS = re.compile(r"^(https?://)([^@/]+)@(.+)$")
@@ -103,7 +104,8 @@ def git_collector(opts: ScanOptions) -> CollectorResult:
                 evidence="store → ~/.git-credentials",
                 capabilities=["read_secrets", "push_code"],
                 impact="Any process of the user, including the agent, can read ~/.git-credentials.",
-                remediation="Use `git config --global credential.helper libsecret` or another keyring-backed helper, and delete ~/.git-credentials.",
+                remediation="Use a helper that keeps them in the keyring (`git config --global credential.helper libsecret`, or `manager` "
+                "in Windows) and delete ~/.git-credentials.",
                 verified=True,
             )
         )

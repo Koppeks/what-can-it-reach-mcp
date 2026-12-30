@@ -1,4 +1,5 @@
 import socket
+import sys
 import threading
 
 import pytest
@@ -46,9 +47,14 @@ def machine(monkeypatch, tmp_path, opts):
         folder.mkdir()
         rows = [f"  {i}: {address}:{port:04X} 00000000:0000 {state} 0" for i, (address, port, state) in enumerate(tcp)]
         (folder / "tcp").write_text("\n".join(["  sl  local_address rem_address st", *rows]))
+        ips = {"00000000": "0.0.0.0", "0100007F": "127.0.0.1"}
+        netstat = "\n".join(
+            f"  TCP    {ips[address]}:{port}    {'0.0.0.0:0' if state == '0A' else '10.0.0.1:443'}    STATE"
+            for address, port, state in tcp
+        )
 
         def fake_run(cmd, **_):
-            out = {"docker": docker, "busctl": keyring}.get(cmd[0], "")
+            out = {"docker": docker, "busctl": keyring, "netstat": netstat}.get(cmd[0], "")
             return ExecResult(bool(out), out, "", not out)
 
         monkeypatch.setattr(local_services, "run", fake_run)
@@ -107,6 +113,11 @@ def test_other_containers_are_grouped(machine):
     assert (finding.severity, finding.evidence) == ("low", "web, port 8080; api, port 4000")
 
 
+def test_says_when_the_ports_cannot_be_listed(opts):
+    assert any("could not be listed" in n for n in local_services_collector(opts).notes)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has another keyring, see test_windows.py")
 @pytest.mark.parametrize(("answer", "found"), [("b false\n", 1), ("b true\n", 0), ("", 0)])
 def test_keyring(machine, answer, found):
     assert len(machine(keyring=answer)) == found

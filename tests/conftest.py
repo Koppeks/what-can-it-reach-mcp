@@ -8,6 +8,7 @@ machine nor the network.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -46,8 +47,9 @@ def fake_env(tmp_path: Path) -> tuple[Path, Path]:
 
 @pytest.fixture(autouse=True)
 def no_managed_settings(monkeypatch, tmp_path):
-    """The only path outside the fake home: a company laptop could have the real file."""
+    """The only settings outside the fake home: a company laptop could have the real ones."""
     monkeypatch.setattr(agent_config, "MANAGED_SETTINGS", tmp_path / "managed-settings.json")
+    monkeypatch.setattr(agent_config, "policies", lambda: (None, None))
 
 
 @pytest.fixture(autouse=True)
@@ -56,6 +58,8 @@ def no_real_machine(monkeypatch, tmp_path):
     for module in (auto_run, local_services):
         monkeypatch.setattr(module, "run", lambda *_, **__: ExecResult(False, "", "not found", missing=True))
     monkeypatch.setattr(local_services, "PROC_NET", tmp_path / "proc-net")
+    if sys.platform == "win32":
+        monkeypatch.setattr(auto_run.windows, "run_keys", lambda: [])
 
 
 @pytest.fixture
