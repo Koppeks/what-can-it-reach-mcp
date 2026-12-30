@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - **Windows support.** It reads the variables and flags of the agent, and the files that Windows keeps in `AppData` (gcloud, gh,
   Terraform, Firefox, Claude Desktop...). It also checks what only exists there: PowerShell profiles and history, the Startup folder,
