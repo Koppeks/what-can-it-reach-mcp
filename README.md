@@ -1,4 +1,9 @@
-# what-can-it-reach-mcp
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Koppeks/what-can-it-reach-mcp/main/docs/logotype.svg">
+    <img src="https://raw.githubusercontent.com/Koppeks/what-can-it-reach-mcp/main/docs/logotype-light.svg" alt="what-can-it-reach-mcp" width="415">
+  </picture>
+</h1>
 
 **Find out what your AI agent can actually reach, before a prompt injection does.**
 
