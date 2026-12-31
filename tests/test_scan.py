@@ -1,3 +1,4 @@
+import io
 import json
 import sys
 from pathlib import Path
@@ -62,6 +63,20 @@ def test_cli_prints_markdown(run_cli):
     code, out = run_cli("scan")
     assert code == 0
     assert out.startswith("# Blast radius")
+
+
+def test_cli_prints_in_an_old_encoding(run_cli, monkeypatch):
+    """In Windows, `> NUL` says that it is a terminal and still uses an encoding without the arrows of the report."""
+
+    class Nul(io.TextIOWrapper):
+        def isatty(self):
+            return True
+
+    out = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", Nul(out, encoding="cp1252"))
+    assert run_cli("scan")[0] == 0
+    sys.stdout.flush()
+    assert "→" in out.getvalue().decode("utf-8")
 
 
 def test_cli_prints_json(run_cli):

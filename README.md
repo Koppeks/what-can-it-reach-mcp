@@ -32,13 +32,13 @@ from version 1.1.0 (see the [limitations](#known-limitations) on macOS).
 To try it once, without adding anything to your agent:
 
 ```bash
-uvx what-can-it-reach-mcp@1.0.0 scan
+uvx what-can-it-reach-mcp@1.1.0 scan
 ```
 
 To add it to Claude Code:
 
 ```bash
-claude mcp add --scope user what-can-it-reach -- uvx what-can-it-reach-mcp@1.0.0
+claude mcp add --scope user what-can-it-reach -- uvx what-can-it-reach-mcp@1.1.0
 ```
 
 For Cursor and other clients that use an `mcpServers` file:
@@ -46,7 +46,7 @@ For Cursor and other clients that use an `mcpServers` file:
 ```json
 {
   "mcpServers": {
-    "what-can-it-reach": { "command": "uvx", "args": ["what-can-it-reach-mcp@1.0.0"] }
+    "what-can-it-reach": { "command": "uvx", "args": ["what-can-it-reach-mcp@1.1.0"] }
   }
 }
 ```
@@ -159,12 +159,12 @@ servers", or run `scan --inspect-servers`.
 ## Use it in a terminal or CI
 
 ```bash
-uvx what-can-it-reach-mcp@1.0.0 scan                     # report of the current directory
-uvx what-can-it-reach-mcp@1.0.0 scan ~/code/shop         # of another project
-uvx what-can-it-reach-mcp@1.0.0 scan --no-verify         # send no tokens, contact no git remotes
-uvx what-can-it-reach-mcp@1.0.0 scan --json              # the full report
-uvx what-can-it-reach-mcp@1.0.0 scan --fail-on high      # exit code 1 on any high or critical finding
-uvx what-can-it-reach-mcp@1.0.0 scan --inspect-servers   # also start your MCP servers and check their tools
+uvx what-can-it-reach-mcp@1.1.0 scan                     # report of the current directory
+uvx what-can-it-reach-mcp@1.1.0 scan ~/code/shop         # of another project
+uvx what-can-it-reach-mcp@1.1.0 scan --no-verify         # send no tokens, contact no git remotes
+uvx what-can-it-reach-mcp@1.1.0 scan --json              # the full report
+uvx what-can-it-reach-mcp@1.1.0 scan --fail-on high      # exit code 1 on any high or critical finding
+uvx what-can-it-reach-mcp@1.1.0 scan --inspect-servers   # also start your MCP servers and check their tools
 ```
 
 A scan from a terminal sees the environment of that terminal. A scan from your agent sees the agent's environment and the tools it
